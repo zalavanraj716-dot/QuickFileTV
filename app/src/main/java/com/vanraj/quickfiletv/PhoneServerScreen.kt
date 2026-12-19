@@ -46,11 +46,11 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
     }
     var statusText by remember { mutableStateOf("સર્વર ચાલુ છે. TV નો QR કોડ સ્કેન કરો.") }
     val phoneIp = remember { NetworkUtils.getLocalIpAddress() }
-    val fileServer = remember { FileServer(8080) }
-
-    DisposableEffect(hasStoragePerm) {
-        if (hasStoragePerm) fileServer.start()
-        onDispose { fileServer.stop() }
+    LaunchedEffect(hasStoragePerm) {
+        if (hasStoragePerm) {
+            val svcIntent = Intent(context, FileServerService::class.java)
+            ContextCompat.startForegroundService(context, svcIntent)
+        }
     }
 
     val storagePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {

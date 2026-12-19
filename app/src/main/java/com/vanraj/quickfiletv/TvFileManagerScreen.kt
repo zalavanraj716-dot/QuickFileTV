@@ -58,6 +58,23 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
     val tvIp = remember { NetworkUtils.getLocalIpAddress() }
     val qrBitmap = remember(tvIp) { NetworkUtils.generateQrBitmap("quickfiletv://$tvIp:8081", 512) }
 
+    fun notifyPhoneDisconnect(ip: String?, port: Int) {
+        if (ip.isNullOrEmpty()) return
+        Thread {
+            try {
+                val conn = URL("http://$ip:$port/disconnect").openConnection() as HttpURLConnection
+                conn.connectTimeout = 2000
+                conn.responseCode
+            } catch (_: Exception) {}
+        }.start()
+    }
+
+    DisposableEffect(phoneIp, phonePort) {
+        onDispose {
+            notifyPhoneDisconnect(phoneIp, phonePort)
+        }
+    }
+
     // Start TV Pair Server
     DisposableEffect(Unit) {
         val pairServer = TvPairServer(8081) { ip, port ->
@@ -307,7 +324,7 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
 
                 TvIconButton(icon = Icons.Default.Refresh, desc = "Refresh") { loadFiles(currentPath) }
                 TvIconButton(icon = Icons.Default.SystemUpdate, desc = "Update") { scope.launch { AppUpdater.checkAndUpdate(context) } }
-                TvIconButton(icon = Icons.Default.QrCode, desc = "Disconnect") { phoneIp = null }
+                TvIconButton(icon = Icons.Default.QrCode, desc = "Disconnect") { notifyPhoneDisconnect(phoneIp, phonePort); phoneIp = null }
             }
         }
 

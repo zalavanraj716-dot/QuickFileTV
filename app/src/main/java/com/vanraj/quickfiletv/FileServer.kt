@@ -9,7 +9,7 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.Executors
 
-class FileServer(private val port: Int = 8080) {
+class FileServer(private val port: Int = 8080, private val onDisconnect: (() -> Unit)? = null) {
     private var serverSocket: ServerSocket? = null
     @Volatile private var isRunning = false
     private val executor = Executors.newCachedThreadPool()
@@ -56,6 +56,10 @@ class FileServer(private val port: Int = 8080) {
             when {
                 fullUrl.startsWith("/ping") -> {
                     sendText(out, "200 OK", "text/plain", "OK")
+                }
+                fullUrl.startsWith("/disconnect") -> {
+                    sendText(out, "200 OK", "text/plain", "BYE")
+                    onDisconnect?.invoke()
                 }
                 fullUrl.startsWith("/list") -> {
                     val relPath = extractQueryParam(fullUrl, "path")

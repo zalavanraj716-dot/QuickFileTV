@@ -223,7 +223,7 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
             if (result != null) {
                 fileList = result
             } else {
-                Toast.makeText(context, "ફોન સાથે કનેક્શન તૂટી ગયું", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "કનેક્શન એરર ($phoneIp:$phonePort). ફોનમાં All Files પરમિશન ચેક કરો.", Toast.LENGTH_LONG).show()
             }
             isLoading = false
         }

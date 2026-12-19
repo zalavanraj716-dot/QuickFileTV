@@ -2,7 +2,6 @@ package com.vanraj.quickfiletv
 
 import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -22,13 +21,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.journeyapps.barcodescanner.ScanContract
-import com.journeyapps.barcodescanner.ScanOptions
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
@@ -37,73 +41,133 @@ import java.net.URL
 @Composable
 fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
 
-    var hasStoragePerm by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
-        )
+    fun checkStoragePerm(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Environment.isExternalStorageManager()
+        } else {
+            true
+        }
     }
-    var statusText by remember { mutableStateOf("સર્વર ચાલુ છે. TV નો QR કોડ સ્કેન કરો.") }
-    val phoneIp = remember { NetworkUtils.getLocalIpAddress() }
-    LaunchedEffect(hasStoragePerm) {
-        if (hasStoragePerm) {
+
+    var hasStoragePerm by remember { mutableStateOf(checkStoragePerm()) }
+    var statusText by remember { mutableStateOf("સર્વર તૈયાર છે. TV નો QR કોડ સ્કેન કરો.") }
+    var phoneIp by remember { mutableStateOf(NetworkUtils.getLocalIpAddress()) }
+
+    fun ensureServerStarted() {
+        try {
             val svcIntent = Intent(context, FileServerService::class.java)
             ContextCompat.startForegroundService(context, svcIntent)
-        }
+        } catch (_: Exception) {}
     }
 
-    val storagePermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        hasStoragePerm = true
-    }
-
-    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
-        val content = result.contents
-        if (content != null && content.startsWith("quickfiletv://")) {
-            val tvHost = content.removePrefix("quickfiletv://")
-            statusText = "TV ($tvHost) સાથે કનેક્ટ થઈ રહ્યું છે..."
-            scope.launch {
-                val ok = withContext(Dispatchers.IO) {
-                    try {
-                        val myIp = NetworkUtils.getLocalIpAddress()
-                        val url = URL("http://$tvHost/pair?ip=$myIp&port=8080")
-                        val conn = url.openConnection() as HttpURLConnection
-                        conn.connectTimeout = 5000
-                        conn.responseCode == 200
-                    } catch (e: Exception) {
-                        false
-                    }
-                }
-                statusText = if (ok) {
-                    "✅ TV સાથે કનેક્ટ થઈ ગયું! હવે TV રિમોટથી ફાઈલો જુઓ."
-                } else {
-                    "❌ કનેક્ટ ના થયું. ચેક કરો કે ફોન અને TV એક જ Wi-Fi/Hotspot પર છે."
+    // Re-check permissions & start server automatically whenever user returns to app
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                phoneIp = NetworkUtils.getLocalIpAddress()
+                hasStoragePerm = checkStoragePerm()
+                if (hasStoragePerm) {
+                    ensureServerStarted()
                 }
             }
-        } else if (content != null) {
-            Toast.makeText(context, "આ QuickFile TV નો QR કોડ નથી", Toast.LENGTH_SHORT).show()
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    fun launchQrScanner() {
-        val options = ScanOptions().apply {
-            setCaptureActivity(PortraitCaptureActivity::class.java)
-            setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-            setPrompt("TV નો QR કોડ બોક્સમાં રાખો")
-            setCameraId(0)
-            setBeepEnabled(true)
-            setBarcodeImageEnabled(false)
-            setOrientationLocked(true)
-        }
-        qrLauncher.launch(options)
+    val multiPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        hasStoragePerm = checkStoragePerm()
+        if (hasStoragePerm) ensureServerStarted()
     }
 
-    val cameraPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) {
-            launchQrScanner()
+    // Auto-request all permissions on app launch
+    LaunchedEffect(Unit) {
+        val permsToAsk = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permsToAsk.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            permsToAsk.add(Manifest.permission.READ_EXTERNAL_STORAGE)
+            permsToAsk.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+        if (permsToAsk.isNotEmpty()) {
+            multiPermLauncher.launch(permsToAsk.toTypedArray())
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
+            Toast.makeText(context, "ફાઈલો બતાવવા માટે 'All files access' ચાલુ કરો", Toast.LENGTH_LONG).show()
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+                context.startActivity(intent)
+            } catch (_: Exception) {}
         } else {
-            Toast.makeText(context, "QR સ્કેન કરવા માટે કેમેરા પરમિશન જરૂરી છે", Toast.LENGTH_LONG).show()
+            ensureServerStarted()
         }
+    }
+
+    fun startHighLevelScanner() {
+        hasStoragePerm = checkStoragePerm()
+        if (!hasStoragePerm) {
+            Toast.makeText(context, "પહેલા All Files Access પરમિશન આપો", Toast.LENGTH_LONG).show()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                    data = Uri.parse("package:${context.packageName}")
+                }
+                context.startActivity(intent)
+            }
+            return
+        }
+
+        ensureServerStarted()
+
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+
+        val scanner = GmsBarcodeScanning.getClient(context, options)
+        scanner.startScan()
+            .addOnSuccessListener { barcode ->
+                val content = barcode.rawValue ?: return@addOnSuccessListener
+                if (content.startsWith("quickfiletv://")) {
+                    val tvHost = content.removePrefix("quickfiletv://")
+                    statusText = "TV ($tvHost) સાથે કનેક્ટ થઈ રહ્યું છે..."
+                    scope.launch {
+                        ensureServerStarted()
+                        delay(400)
+                        val myIp = NetworkUtils.getLocalIpAddress()
+                        phoneIp = myIp
+                        val ok = withContext(Dispatchers.IO) {
+                            try {
+                                val url = URL("http://$tvHost/pair?ip=$myIp&port=8080")
+                                val conn = url.openConnection() as HttpURLConnection
+                                conn.connectTimeout = 5000
+                                conn.readTimeout = 5000
+                                conn.responseCode == 200
+                            } catch (e: Exception) {
+                                false
+                            }
+                        }
+                        statusText = if (ok) {
+                            "✅ TV સાથે કનેક્ટ થઈ ગયું! હવે TV પર ફાઈલો જુઓ."
+                        } else {
+                            "❌ કનેક્ટ ના થયું ($tvHost). ફોન અને TV એક જ Wi-Fi/Hotspot પર રાખો."
+                        }
+                    }
+                } else {
+                    Toast.makeText(context, "આ QuickFile TV નો QR કોડ નથી", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .addOnFailureListener { e ->
+                Toast.makeText(context, "સ્કેનર એરર: ${e.message}", Toast.LENGTH_LONG).show()
+            }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1117))) {
@@ -123,7 +187,7 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
         ) {
             Text("QuickFile Phone", color = Color(0xFF4DA3FF), fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Text("Mobile File Server", color = Color(0xFF8B949E), fontSize = 15.sp)
+            Text("High-Speed File Server", color = Color(0xFF8B949E), fontSize = 15.sp)
 
             Spacer(Modifier.height(28.dp))
 
@@ -134,6 +198,11 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
             ) {
                 Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("ફોન IP: $phoneIp:8080", color = Color(0xFF6CE5B1), fontWeight = FontWeight.Medium)
+                    Text(
+                        if (hasStoragePerm) "પરમિશન: ✅ ચાલુ છે" else "પરમિશન: ❌ All Files Access બાકી",
+                        color = if (hasStoragePerm) Color(0xFF6CE5B1) else Color(0xFFFF6B6B),
+                        fontSize = 13.sp
+                    )
                     Text(statusText, color = Color.White, fontSize = 15.sp)
                 }
             }
@@ -148,12 +217,11 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
                                 data = Uri.parse("package:${context.packageName}")
                             }
                             context.startActivity(intent)
-                        } else {
-                            storagePermLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().height(54.dp),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE53935))
                 ) {
                     Text("All Files Access પરમિશન આપો")
                 }
@@ -161,19 +229,7 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
             }
 
             Button(
-                onClick = {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        hasStoragePerm = Environment.isExternalStorageManager()
-                    }
-                    val camGranted = ContextCompat.checkSelfPermission(
-                        context, Manifest.permission.CAMERA
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (camGranted) {
-                        launchQrScanner()
-                    } else {
-                        cameraPermLauncher.launch(Manifest.permission.CAMERA)
-                    }
-                },
+                onClick = { startHighLevelScanner() },
                 modifier = Modifier.fillMaxWidth().height(58.dp),
                 shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8))

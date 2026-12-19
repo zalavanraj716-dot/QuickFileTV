@@ -11,8 +11,24 @@ android {
         applicationId = "com.vanraj.quickfiletv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
+    }
+
+    flavorDimensions += "device"
+    productFlavors {
+        create("phone") {
+            dimension = "device"
+            applicationIdSuffix = ".phone"
+            resValue("string", "app_name", "QuickFile Phone")
+            buildConfigField("Boolean", "IS_TV_APP", "false")
+        }
+        create("tv") {
+            dimension = "device"
+            applicationIdSuffix = ".tv"
+            resValue("string", "app_name", "QuickFile TV")
+            buildConfigField("Boolean", "IS_TV_APP", "true")
+        }
     }
 
     buildTypes {
@@ -30,6 +46,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
     composeOptions {
         kotlinCompilerExtensionVersion = "1.5.14"

@@ -43,7 +43,8 @@ object AppUpdater {
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
                         val a = assets.getJSONObject(i)
-                        if (a.optString("name").endsWith(".apk")) {
+                        val targetKey = if (BuildConfig.IS_TV_APP) "TV" else "Phone"
+                        if (a.optString("name").contains(targetKey, ignoreCase = true) && a.optString("name").endsWith(".apk")) {
                             apkUrl = a.optString("browser_download_url")
                             break
                         }

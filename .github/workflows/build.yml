@@ -1,4 +1,4 @@
-name: Build QuickFileTV APK
+name: Build QuickFile Phone & TV APKs
 on:
   push:
     branches: [ "main" ]
@@ -19,21 +19,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-      - name: Build Debug APK
-        run: gradle assembleDebug
-      - name: Get Version
+      - name: Build Phone & TV APKs
+        run: gradle assemblePhoneDebug assembleTvDebug
+      - name: Prepare APKs
         id: ver
         run: |
           V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           echo "version=$V" >> $GITHUB_OUTPUT
-      - name: Upload Artifact
+          mkdir -p dist
+          cp app/build/outputs/apk/phone/debug/app-phone-debug.apk dist/QuickFile-Phone-v${V}.apk
+          cp app/build/outputs/apk/tv/debug/app-tv-debug.apk dist/QuickFile-TV-v${V}.apk
+      - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: QuickFileTV-v${{ steps.ver.outputs.version }}
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: QuickFile-APKs-v${{ steps.ver.outputs.version }}
+          path: dist/*.apk
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          name: QuickFileTV v${{ steps.ver.outputs.version }}
-          files: app/build/outputs/apk/debug/app-debug.apk
+          name: QuickFile v${{ steps.ver.outputs.version }}
+          files: dist/*.apk

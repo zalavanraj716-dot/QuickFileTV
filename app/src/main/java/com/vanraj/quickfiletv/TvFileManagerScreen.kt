@@ -1,6 +1,10 @@
 package com.vanraj.quickfiletv
 
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import android.os.Environment
 import android.widget.MediaController
 import android.widget.Toast
@@ -387,6 +391,7 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
         val ext = file.name.substringAfterLast(".", "").lowercase()
         val isImage = ext in listOf("jpg", "jpeg", "png", "webp", "gif")
         val isVideo = ext in listOf("mp4", "mkv", "webm", "3gp")
+        val isApk = ext == "apk"
 
         AlertDialog(
             onDismissRequest = { selectedFile = null },
@@ -410,6 +415,43 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
                         TvActionButton("પ્લે કરો (Play)", Icons.Default.PlayArrow) {
                             selectedFile = null
                             previewVideoUrl = fileUrl
+                        }
+                    }
+                    if (isApk) {
+                        TvActionButton("ઇન્સ્ટોલ (Install)", Icons.Default.Android) {
+                            selectedFile = null
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                                Toast.makeText(context, "પહેલા 'Install unknown apps' પરમિશન ચાલુ કરો", Toast.LENGTH_LONG).show()
+                                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                context.startActivity(permIntent)
+                            } else {
+                                scope.launch {
+                                    Toast.makeText(context, "APK ડાઉનલોડ થઈ રહી છે...", Toast.LENGTH_SHORT).show()
+                                    val apkFile = withContext(Dispatchers.IO) {
+                                        try {
+                                            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
+                                            val outFile = File(dir, file.name)
+                                            URL(fileUrl).openStream().use { input ->
+                                                FileOutputStream(outFile).use { output -> input.copyTo(output) }
+                                            }
+                                            outFile
+                                        } catch (e: Exception) { null }
+                                    }
+                                    if (apkFile != null && apkFile.exists()) {
+                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", apkFile)
+                                        val intent = Intent(Intent.ACTION_VIEW).apply {
+                                            setDataAndType(uri, "application/vnd.android.package-archive")
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                        context.startActivity(intent)
+                                    } else {
+                                        Toast.makeText(context, "APK ડાઉનલોડ ફેલ થયું", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
                         }
                     }
                     TvActionButton("ડાઉનલોડ (TV)", Icons.Default.Download) {

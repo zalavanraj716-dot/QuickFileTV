@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -83,10 +84,16 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
         }
     }
 
+    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1117))) {
+        IconButton(
+            onClick = { scope.launch { AppUpdater.checkAndUpdate(context) } },
+            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp)
+        ) {
+            Icon(Icons.Default.SystemUpdate, contentDescription = "Update", tint = Color(0xFF4DA3FF))
+        }
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0E1117))
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
@@ -163,5 +170,6 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
             Spacer(Modifier.width(8.dp))
             Text("TV Mode માં ખોલો", color = Color.White)
         }
+    }
     }
 }

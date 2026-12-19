@@ -76,6 +76,13 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
                 .background(Color(0xFF0E1117)),
             contentAlignment = Alignment.Center
         ) {
+            Box(modifier = Modifier.align(Alignment.TopEnd).padding(20.dp)) {
+                TvActionButton(
+                    text = "Update",
+                    icon = Icons.Default.SystemUpdate,
+                    onClick = { scope.launch { AppUpdater.checkAndUpdate(context) } }
+                )
+            }
             Row(
                 modifier = Modifier.padding(32.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -282,6 +289,7 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
                 )
 
                 TvIconButton(icon = Icons.Default.Refresh, desc = "Refresh") { loadFiles(currentPath) }
+                TvIconButton(icon = Icons.Default.SystemUpdate, desc = "Update") { scope.launch { AppUpdater.checkAndUpdate(context) } }
                 TvIconButton(icon = Icons.Default.QrCode, desc = "Disconnect") { phoneIp = null }
             }
         }

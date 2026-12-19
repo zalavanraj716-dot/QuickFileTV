@@ -4,6 +4,9 @@ on:
     branches: [ "main" ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -18,8 +21,19 @@ jobs:
           gradle-version: 8.7
       - name: Build Debug APK
         run: gradle assembleDebug
-      - name: Upload APK
+      - name: Get Version
+        id: ver
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
+          echo "version=$V" >> $GITHUB_OUTPUT
+      - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: QuickFileTV-v1.0.0
+          name: QuickFileTV-v${{ steps.ver.outputs.version }}
           path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.version }}
+          name: QuickFileTV v${{ steps.ver.outputs.version }}
+          files: app/build/outputs/apk/debug/app-debug.apk

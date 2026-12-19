@@ -1,9 +1,12 @@
 package com.vanraj.quickfiletv
 
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
@@ -20,12 +23,17 @@ class FileServer(private val port: Int = 8080, private val onDisconnect: (() -> 
         isRunning = true
         executor.execute {
             try {
-                serverSocket = ServerSocket(port)
+                serverSocket = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(port))
+                }
                 while (isRunning) {
                     val client = serverSocket?.accept() ?: break
                     executor.execute { handleClient(client) }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                isRunning = false
+            }
         }
     }
 
@@ -187,13 +195,17 @@ class TvPairServer(private val port: Int = 8081, private val onPhonePaired: (Str
     private var serverSocket: ServerSocket? = null
     @Volatile private var isRunning = false
     private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     fun start() {
         if (isRunning) return
         isRunning = true
         executor.execute {
             try {
-                serverSocket = ServerSocket(port)
+                serverSocket = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(port))
+                }
                 while (isRunning) {
                     val client = serverSocket?.accept() ?: break
                     try {
@@ -206,19 +218,27 @@ class TvPairServer(private val port: Int = 8081, private val onPhonePaired: (Str
                                 val kv = it.split("=", limit = 2)
                                 kv[0] to (kv.getOrNull(1) ?: "")
                             }
-                            val phoneIp = params["ip"] ?: ""
+                            // Use ACTUAL incoming socket IP so hotspot/mobile-data mismatch never happens
+                            val remoteIp = client.inetAddress?.hostAddress?.removePrefix("::ffff:") ?: ""
+                            val phoneIp = if (remoteIp.isNotEmpty() && remoteIp != "127.0.0.1") remoteIp else (params["ip"] ?: "")
                             val phonePort = params["port"]?.toIntOrNull() ?: 8080
+
                             val resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
                             client.getOutputStream().write(resp.toByteArray())
                             client.getOutputStream().flush()
-                            if (phoneIp.isNotEmpty()) onPhonePaired(phoneIp, phonePort)
+
+                            if (phoneIp.isNotEmpty()) {
+                                mainHandler.post { onPhonePaired(phoneIp, phonePort) }
+                            }
                         }
                     } catch (_: Exception) {
                     } finally {
                         try { client.close() } catch (_: Exception) {}
                     }
                 }
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                isRunning = false
+            }
         }
     }
 

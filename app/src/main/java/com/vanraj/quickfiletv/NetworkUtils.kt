@@ -23,21 +23,32 @@ object NetworkUtils {
     fun getLocalIpAddress(): String {
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces()
+            var wifiIp: String? = null
+            var local192Ip: String? = null
             var fallbackIp: String? = null
+
             for (intf in interfaces) {
                 if (!intf.isUp || intf.isLoopback) continue
-                val addrs = intf.inetAddresses
-                for (addr in addrs) {
+                val name = intf.name.lowercase()
+                if (name.contains("rmnet") || name.contains("ccmni") || name.contains("tun") || name.contains("dummy")) continue
+
+                for (addr in intf.inetAddresses) {
                     if (!addr.isLoopbackAddress && addr is Inet4Address) {
                         val ip = addr.hostAddress ?: continue
-                        if (intf.name.contains("wlan", true) || intf.name.contains("ap", true)) {
-                            return ip
+                        if (ip.startsWith("192.168.")) {
+                            local192Ip = ip
+                            if (name.contains("wlan") || name.contains("ap") || name.contains("swlan")) {
+                                return ip
+                            }
+                        }
+                        if (name.contains("wlan") || name.contains("ap") || name.contains("eth")) {
+                            wifiIp = ip
                         }
                         if (fallbackIp == null) fallbackIp = ip
                     }
                 }
             }
-            return fallbackIp ?: "127.0.0.1"
+            return local192Ip ?: wifiIp ?: fallbackIp ?: "127.0.0.1"
         } catch (e: Exception) {
             return "127.0.0.1"
         }

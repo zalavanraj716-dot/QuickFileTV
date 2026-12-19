@@ -1,0 +1,167 @@
+package com.vanraj.quickfiletv
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+@Composable
+fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var hasStoragePerm by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Environment.isExternalStorageManager() else true
+        )
+    }
+    var statusText by remember { mutableStateOf("સર્વર ચાલુ છે. TV નો QR કોડ સ્કેન કરો.") }
+    val phoneIp = remember { NetworkUtils.getLocalIpAddress() }
+    val fileServer = remember { FileServer(8080) }
+
+    DisposableEffect(hasStoragePerm) {
+        if (hasStoragePerm) fileServer.start()
+        onDispose { fileServer.stop() }
+    }
+
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        hasStoragePerm = true
+    }
+
+    val qrLauncher = rememberLauncherForActivityResult(ScanContract()) { result ->
+        val content = result.contents
+        if (content != null && content.startsWith("quickfiletv://")) {
+            val tvHost = content.removePrefix("quickfiletv://")
+            statusText = "TV ($tvHost) સાથે કનેક્ટ થઈ રહ્યું છે..."
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    try {
+                        val myIp = NetworkUtils.getLocalIpAddress()
+                        val url = URL("http://$tvHost/pair?ip=$myIp&port=8080")
+                        val conn = url.openConnection() as HttpURLConnection
+                        conn.connectTimeout = 5000
+                        conn.responseCode == 200
+                    } catch (e: Exception) {
+                        false
+                    }
+                }
+                statusText = if (ok) {
+                    "✅ TV સાથે કનેક્ટ થઈ ગયું! હવે TV રિમોટથી ફાઈલો જુઓ."
+                } else {
+                    "❌ કનેક્ટ ના થયું. ચેક કરો કે ફોન અને TV એક જ Wi-Fi/Hotspot પર છે."
+                }
+            }
+        } else if (content != null) {
+            Toast.makeText(context, "આ QuickFileTV નો QR કોડ નથી", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0E1117))
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text("QuickFileTV", color = Color(0xFF4DA3FF), fontSize = 32.sp, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text("Phone File Server", color = Color(0xFF8B949E), fontSize = 15.sp)
+
+        Spacer(Modifier.height(28.dp))
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF181D27))
+        ) {
+            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("ફોન IP: $phoneIp:8080", color = Color(0xFF6CE5B1), fontWeight = FontWeight.Medium)
+                Text(statusText, color = Color.White, fontSize = 15.sp)
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+
+        if (!hasStoragePerm) {
+            Button(
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
+                            data = Uri.parse("package:${context.packageName}")
+                        }
+                        context.startActivity(intent)
+                    } else {
+                        permLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("All Files Access પરમિશન આપો")
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        Button(
+            onClick = {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    hasStoragePerm = Environment.isExternalStorageManager()
+                }
+                val options = ScanOptions().apply {
+                    setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                    setPrompt("TV ની સ્ક્રીન પરનો QR કોડ સ્કેન કરો")
+                    setBeepEnabled(true)
+                    setOrientationLocked(false)
+                }
+                qrLauncher.launch(options)
+            },
+            modifier = Modifier.fillMaxWidth().height(58.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8))
+        ) {
+            Icon(Icons.Default.QrCodeScanner, contentDescription = null)
+            Spacer(Modifier.width(10.dp))
+            Text("TV નો QR કોડ સ્કેન કરો", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        OutlinedButton(
+            onClick = onSwitchToTv,
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Default.Tv, contentDescription = null, tint = Color.White)
+            Spacer(Modifier.width(8.dp))
+            Text("TV Mode માં ખોલો", color = Color.White)
+        }
+    }
+}

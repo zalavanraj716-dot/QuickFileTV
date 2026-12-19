@@ -231,8 +231,7 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
             if (res.first != null) {
                 fileList = res.first!!
             } else {
-                loadError = "ફોન ($phoneIp:$phonePort) સાથે કનેક્ટ ના થયું:
-${res.second}"
+                loadError = "ફોન ($phoneIp:$phonePort) સાથે કનેક્ટ ના થયું: ${res.second}"
             }
             isLoading = false
         }

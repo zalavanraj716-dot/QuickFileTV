@@ -19,24 +19,24 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
-      - name: Build Phone & TV APKs
-        run: gradle assemblePhoneDebug assembleTvDebug
+      - name: Build Mini Release APKs
+        run: gradle assemblePhoneRelease assembleTvRelease
       - name: Prepare APKs
         id: ver
         run: |
           V=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)
           echo "version=$V" >> $GITHUB_OUTPUT
           mkdir -p dist
-          cp app/build/outputs/apk/phone/debug/app-phone-debug.apk dist/QuickFile-Phone-v${V}.apk
-          cp app/build/outputs/apk/tv/debug/app-tv-debug.apk dist/QuickFile-TV-v${V}.apk
+          cp app/build/outputs/apk/phone/release/app-phone-release.apk dist/QuickFile-Phone-v${V}.apk
+          cp app/build/outputs/apk/tv/release/app-tv-release.apk dist/QuickFile-TV-v${V}.apk
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: QuickFile-APKs-v${{ steps.ver.outputs.version }}
+          name: QuickFile-Mini-APKs-v${{ steps.ver.outputs.version }}
           path: dist/*.apk
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.ver.outputs.version }}
-          name: QuickFile v${{ steps.ver.outputs.version }}
+          name: QuickFile v${{ steps.ver.outputs.version }} (Mini)
           files: dist/*.apk

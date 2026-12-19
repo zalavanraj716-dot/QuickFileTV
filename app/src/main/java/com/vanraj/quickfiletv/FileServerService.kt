@@ -18,41 +18,39 @@ class FileServerService : Service() {
         const val ACTION_STOP = "com.vanraj.quickfiletv.STOP_SERVER"
     }
 
-    private var fileServer: FileServer? = null
-
     override fun onCreate() {
         super.onCreate()
-        createNotificationChannel()
-        val notif = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIF_ID, notif)
-        }
+        try {
+            createNotificationChannel()
+            val notif = buildNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            } else {
+                startForeground(NOTIF_ID, notif)
+            }
+        } catch (_: Exception) {}
 
-        fileServer = FileServer(8080) {
-            // TV exited -> auto stop phone server
+        ServerHolder.start(8080) {
             stopSelf()
         }
-        fileServer?.start()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            ServerHolder.stop()
             stopSelf()
             return START_NOT_STICKY
         }
+        ServerHolder.start(8080) { stopSelf() }
         return START_STICKY
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // Do NOT stop service when app is swiped from Recent Apps
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        fileServer?.stop()
-        fileServer = null
+        ServerHolder.stop()
         super.onDestroy()
     }
 
@@ -60,13 +58,8 @@ class FileServerService : Service() {
 
     private fun createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
-                "QuickFile Server",
-                NotificationManager.IMPORTANCE_LOW
-            )
-            val nm = getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(ch)
+            val ch = NotificationChannel(CHANNEL_ID, "QuickFile Server", NotificationManager.IMPORTANCE_LOW)
+            getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
     }
 

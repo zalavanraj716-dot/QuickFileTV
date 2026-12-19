@@ -59,7 +59,13 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
 
     var phoneIp by remember { mutableStateOf<String?>(null) }
     var phonePort by remember { mutableStateOf(8080) }
-    val tvIp = remember { NetworkUtils.getLocalIpAddress() }
+    var tvIp by remember { mutableStateOf(NetworkUtils.getLocalIpAddress()) }
+    LaunchedEffect(phoneIp) {
+        while (phoneIp == null) {
+            tvIp = NetworkUtils.getLocalIpAddress()
+            kotlinx.coroutines.delay(2000)
+        }
+    }
     val qrBitmap = remember(tvIp) { NetworkUtils.generateQrBitmap("quickfiletv://$tvIp:8081", 512) }
 
     fun notifyPhoneDisconnect(ip: String?, port: Int) {
@@ -166,6 +172,7 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
     var currentPath by remember { mutableStateOf("") }
     var fileList by remember { mutableStateOf<List<FileItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     val prefs = remember { context.getSharedPreferences("quickfile_tv_prefs", android.content.Context.MODE_PRIVATE) }
     var sortField by remember {
         val saved = prefs.getString("sort_field", SortField.DATE.name)
@@ -192,14 +199,15 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
 
     fun loadFiles(path: String) {
         isLoading = true
+        loadError = null
         scope.launch {
-            val result = withContext(Dispatchers.IO) {
+            val res = withContext(Dispatchers.IO) {
                 try {
                     val enc = URLEncoder.encode(path, "UTF-8")
                     val url = URL("http://$phoneIp:$phonePort/list?path=$enc")
                     val conn = url.openConnection() as HttpURLConnection
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 8000
+                    conn.connectTimeout = 6000
+                    conn.readTimeout = 10000
                     val text = conn.inputStream.bufferedReader().readText()
                     val arr = JSONArray(text)
                     val list = mutableListOf<FileItem>()
@@ -215,15 +223,16 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
                             )
                         )
                     }
-                    list
+                    Pair(list, null)
                 } catch (e: Exception) {
-                    null
+                    Pair(null, "${e.javaClass.simpleName}: ${e.message}")
                 }
             }
-            if (result != null) {
-                fileList = result
+            if (res.first != null) {
+                fileList = res.first!!
             } else {
-                Toast.makeText(context, "કનેક્શન એરર ($phoneIp:$phonePort). ફોનમાં All Files પરમિશન ચેક કરો.", Toast.LENGTH_LONG).show()
+                loadError = "ફોન ($phoneIp:$phonePort) સાથે કનેક્ટ ના થયું:
+${res.second}"
             }
             isLoading = false
         }
@@ -338,9 +347,16 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = Color(0xFF4DA3FF))
             }
+        } else if (loadError != null) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(loadError!!, color = Color(0xFFFF6B6B), fontSize = 16.sp)
+                    TvActionButton("ફરી પ્રયાસ કરો (Retry)", Icons.Default.Refresh) { loadFiles(currentPath) }
+                }
+            }
         } else if (sortedFiles.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("ફોલ્ડર ખાલી છે", color = Color(0xFF8B949E), fontSize = 18.sp)
+                Text("ફોલ્ડર ખાલી છે (ફોનમાં All Files Access ચેક કરો)", color = Color(0xFF8B949E), fontSize = 18.sp)
             }
         } else {
             val onItemClick: (FileItem) -> Unit = { item ->
@@ -420,36 +436,22 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
                     if (isApk) {
                         TvActionButton("ઇન્સ્ટોલ (Install)", Icons.Default.Android) {
                             selectedFile = null
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-                                Toast.makeText(context, "પહેલા 'Install unknown apps' પરમિશન ચાલુ કરો", Toast.LENGTH_LONG).show()
-                                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                                    data = Uri.parse("package:${context.packageName}")
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                context.startActivity(permIntent)
-                            } else {
-                                scope.launch {
-                                    Toast.makeText(context, "APK ડાઉનલોડ થઈ રહી છે...", Toast.LENGTH_SHORT).show()
-                                    val apkFile = withContext(Dispatchers.IO) {
-                                        try {
-                                            val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                                            val outFile = File(dir, file.name)
-                                            URL(fileUrl).openStream().use { input ->
-                                                FileOutputStream(outFile).use { output -> input.copyTo(output) }
-                                            }
-                                            outFile
-                                        } catch (e: Exception) { null }
-                                    }
-                                    if (apkFile != null && apkFile.exists()) {
-                                        val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", apkFile)
-                                        val intent = Intent(Intent.ACTION_VIEW).apply {
-                                            setDataAndType(uri, "application/vnd.android.package-archive")
-                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                            scope.launch {
+                                Toast.makeText(context, "APK ડાઉનલોડ થઈ રહી છે...", Toast.LENGTH_SHORT).show()
+                                val apkFile = withContext(Dispatchers.IO) {
+                                    try {
+                                        val outFile = File(context.cacheDir, file.name)
+                                        if (outFile.exists()) outFile.delete()
+                                        URL(fileUrl).openStream().use { input ->
+                                            FileOutputStream(outFile).use { output -> input.copyTo(output) }
                                         }
-                                        context.startActivity(intent)
-                                    } else {
-                                        Toast.makeText(context, "APK ડાઉનલોડ ફેલ થયું", Toast.LENGTH_LONG).show()
-                                    }
+                                        outFile
+                                    } catch (e: Exception) { null }
+                                }
+                                if (apkFile != null && apkFile.exists()) {
+                                    AppUpdater.installApkSafely(context, apkFile)
+                                } else {
+                                    Toast.makeText(context, "APK ડાઉનલોડ ફેલ થયું", Toast.LENGTH_LONG).show()
                                 }
                             }
                         }

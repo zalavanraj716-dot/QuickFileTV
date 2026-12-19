@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
 import android.provider.Settings
 import android.widget.Toast
 import androidx.core.content.FileProvider
@@ -19,15 +18,17 @@ import java.net.URL
 object AppUpdater {
     private const val REPO = "zalavanraj716-dot/QuickFileTV"
 
-    private fun openWithRedirects(urlStr: String): HttpURLConnection {
+    private fun openWithRedirects(urlStr: String, isApi: Boolean): HttpURLConnection {
         var currentUrl = urlStr
-        repeat(5) {
+        repeat(6) {
             val conn = URL(currentUrl).openConnection() as HttpURLConnection
             conn.instanceFollowRedirects = false
-            conn.setRequestProperty("User-Agent", "QuickFileTV-Updater")
-            conn.setRequestProperty("Accept", "application/vnd.github.v3+json")
+            conn.setRequestProperty("User-Agent", "QuickFileTV-App")
+            if (isApi) {
+                conn.setRequestProperty("Accept", "application/vnd.github.v3+json")
+            }
             conn.connectTimeout = 10000
-            conn.readTimeout = 15000
+            conn.readTimeout = 20000
             val code = conn.responseCode
             if (code in 301..308) {
                 val loc = conn.getHeaderField("Location") ?: return conn
@@ -41,28 +42,16 @@ object AppUpdater {
     }
 
     suspend fun checkAndUpdate(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
-            withContext(Dispatchers.Main) {
-                Toast.makeText(context, "પહેલા 'Install unknown apps' પરમિશન ચાલુ કરો", Toast.LENGTH_LONG).show()
-                val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-            }
-            return
-        }
-
         withContext(Dispatchers.Main) {
             Toast.makeText(context, "અપડેટ ચેક થઈ રહ્યું છે...", Toast.LENGTH_SHORT).show()
         }
 
-        val result = withContext(Dispatchers.IO) {
+        val resultMsg = withContext(Dispatchers.IO) {
             try {
                 val pInfo = context.packageManager.getPackageInfo(context.packageName, 0)
                 val currentVer = pInfo.versionName ?: "1.0.0"
 
-                val conn = openWithRedirects("https://api.github.com/repos/$REPO/releases/latest")
+                val conn = openWithRedirects("https://api.github.com/repos/$REPO/releases/latest", isApi = true)
                 if (conn.responseCode != 200) {
                     return@withContext "અપડેટ ચેક ફેલ (HTTP ${conn.responseCode})"
                 }
@@ -92,34 +81,53 @@ object AppUpdater {
                     Toast.makeText(context, "v$tag ડાઉનલોડ થઈ રહ્યું છે...", Toast.LENGTH_LONG).show()
                 }
 
-                val dlConn = openWithRedirects(apkUrl)
+                val dlConn = openWithRedirects(apkUrl, isApi = false)
                 if (dlConn.responseCode != 200) {
                     return@withContext "ડાઉનલોડ ફેલ (HTTP ${dlConn.responseCode})"
                 }
 
-                val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-                dir?.mkdirs()
-                val apkFile = File(dir, "QuickFile-$targetKey-update.apk")
+                val apkFile = File(context.cacheDir, "QuickFile-$targetKey-update.apk")
+                if (apkFile.exists()) apkFile.delete()
                 dlConn.inputStream.use { input ->
                     FileOutputStream(apkFile).use { output -> input.copyTo(output) }
                 }
 
                 withContext(Dispatchers.Main) {
-                    val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", apkFile)
-                    val intent = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
+                    installApkSafely(context, apkFile)
                 }
                 null
             } catch (e: Exception) {
                 "અપડેટ એરર: ${e.message}"
             }
         }
-        if (result != null) {
+
+        if (resultMsg != null) {
             withContext(Dispatchers.Main) {
-                Toast.makeText(context, result, Toast.LENGTH_LONG).show()
+                Toast.makeText(context, resultMsg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    fun installApkSafely(context: Context, apkFile: File) {
+        try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", apkFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            // Fallback: try opening unknown sources safely without crashing TV
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+                        data = Uri.parse("package:${context.packageName}")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(permIntent)
+                }
+            } catch (_: Exception) {
+                Toast.makeText(context, "ઇન્સ્ટોલ એરર: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }

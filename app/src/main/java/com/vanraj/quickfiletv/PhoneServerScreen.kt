@@ -57,6 +57,7 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
     var phoneIp by remember { mutableStateOf(NetworkUtils.getLocalIpAddress()) }
 
     fun ensureServerStarted() {
+        ServerHolder.start(8080)
         try {
             val svcIntent = Intent(context, FileServerService::class.java)
             ContextCompat.startForegroundService(context, svcIntent)
@@ -144,21 +145,22 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
                         delay(400)
                         val myIp = NetworkUtils.getLocalIpAddress()
                         phoneIp = myIp
-                        val ok = withContext(Dispatchers.IO) {
+                        val pairErr = withContext(Dispatchers.IO) {
                             try {
                                 val url = URL("http://$tvHost/pair?ip=$myIp&port=8080")
                                 val conn = url.openConnection() as HttpURLConnection
                                 conn.connectTimeout = 5000
                                 conn.readTimeout = 5000
-                                conn.responseCode == 200
+                                val code = conn.responseCode
+                                if (code == 200) null else "HTTP $code"
                             } catch (e: Exception) {
-                                false
+                                e.message ?: "Error"
                             }
                         }
-                        statusText = if (ok) {
+                        statusText = if (pairErr == null) {
                             "✅ TV સાથે કનેક્ટ થઈ ગયું! હવે TV પર ફાઈલો જુઓ."
                         } else {
-                            "❌ કનેક્ટ ના થયું ($tvHost). ફોન અને TV એક જ Wi-Fi/Hotspot પર રાખો."
+                            "❌ કનેક્ટ ના થયું ($tvHost): $pairErr"
                         }
                     }
                 } else {

@@ -12,33 +12,60 @@ import java.net.Socket
 import java.net.URLDecoder
 import java.util.concurrent.Executors
 
+object ServerHolder {
+    private var server: FileServer? = null
+    @Volatile var lastError: String? = null
+    @Volatile var isRunning: Boolean = false
+
+    @Synchronized
+    fun start(port: Int = 8080, onDisconnect: (() -> Unit)? = null) {
+        if (server != null && isRunning) return
+        lastError = null
+        val s = FileServer(port, onDisconnect)
+        server = s
+        s.start()
+    }
+
+    @Synchronized
+    fun stop() {
+        server?.stop()
+        server = null
+        isRunning = false
+    }
+}
+
 class FileServer(private val port: Int = 8080, private val onDisconnect: (() -> Unit)? = null) {
     private var serverSocket: ServerSocket? = null
-    @Volatile private var isRunning = false
+    @Volatile private var running = false
     private val executor = Executors.newCachedThreadPool()
     private val rootDir: File = Environment.getExternalStorageDirectory()
 
     fun start() {
-        if (isRunning) return
-        isRunning = true
+        if (running) return
+        running = true
         executor.execute {
             try {
                 serverSocket = ServerSocket().apply {
                     reuseAddress = true
-                    bind(InetSocketAddress(port))
+                    bind(InetSocketAddress("0.0.0.0", port))
                 }
-                while (isRunning) {
+                ServerHolder.isRunning = true
+                ServerHolder.lastError = null
+                while (running) {
                     val client = serverSocket?.accept() ?: break
                     executor.execute { handleClient(client) }
                 }
-            } catch (_: Exception) {
-                isRunning = false
+            } catch (e: Exception) {
+                running = false
+                ServerHolder.isRunning = false
+                ServerHolder.lastError = e.message
             }
         }
     }
 
     fun stop() {
-        isRunning = false
+        running = false
+        ServerHolder.isRunning = false
         try { serverSocket?.close() } catch (_: Exception) {}
     }
 
@@ -204,13 +231,20 @@ class TvPairServer(private val port: Int = 8081, private val onPhonePaired: (Str
             try {
                 serverSocket = ServerSocket().apply {
                     reuseAddress = true
-                    bind(InetSocketAddress(port))
+                    bind(InetSocketAddress("0.0.0.0", port))
                 }
                 while (isRunning) {
                     val client = serverSocket?.accept() ?: break
                     try {
+                        client.soTimeout = 5000
                         val reader = BufferedReader(InputStreamReader(client.getInputStream()))
                         val line = reader.readLine() ?: ""
+                        // Drain remaining HTTP headers cleanly
+                        var hdr = reader.readLine()
+                        while (!hdr.isNullOrEmpty()) {
+                            hdr = reader.readLine()
+                        }
+
                         val url = line.split(" ").getOrNull(1) ?: ""
                         if (url.startsWith("/pair")) {
                             val query = url.substringAfter("?", "")
@@ -218,12 +252,11 @@ class TvPairServer(private val port: Int = 8081, private val onPhonePaired: (Str
                                 val kv = it.split("=", limit = 2)
                                 kv[0] to (kv.getOrNull(1) ?: "")
                             }
-                            // Use ACTUAL incoming socket IP so hotspot/mobile-data mismatch never happens
                             val remoteIp = client.inetAddress?.hostAddress?.removePrefix("::ffff:") ?: ""
                             val phoneIp = if (remoteIp.isNotEmpty() && remoteIp != "127.0.0.1") remoteIp else (params["ip"] ?: "")
                             val phonePort = params["port"]?.toIntOrNull() ?: 8080
 
-                            val resp = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
+                            val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
                             client.getOutputStream().write(resp.toByteArray())
                             client.getOutputStream().flush()
 

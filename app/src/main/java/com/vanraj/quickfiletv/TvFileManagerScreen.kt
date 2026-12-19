@@ -145,9 +145,26 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
     var currentPath by remember { mutableStateOf("") }
     var fileList by remember { mutableStateOf<List<FileItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
-    var sortField by remember { mutableStateOf(SortField.NAME) }
-    var isAscending by remember { mutableStateOf(true) }
-    var viewMode by remember { mutableStateOf(ViewMode.MEDIUM_GRID) }
+    val prefs = remember { context.getSharedPreferences("quickfile_tv_prefs", android.content.Context.MODE_PRIVATE) }
+    var sortField by remember {
+        val saved = prefs.getString("sort_field", SortField.DATE.name)
+        mutableStateOf(runCatching { SortField.valueOf(saved ?: SortField.DATE.name) }.getOrDefault(SortField.DATE))
+    }
+    var isAscending by remember {
+        mutableStateOf(prefs.getBoolean("is_ascending", false))
+    }
+    var viewMode by remember {
+        val saved = prefs.getString("view_mode", ViewMode.MEDIUM_GRID.name)
+        mutableStateOf(runCatching { ViewMode.valueOf(saved ?: ViewMode.MEDIUM_GRID.name) }.getOrDefault(ViewMode.MEDIUM_GRID))
+    }
+
+    LaunchedEffect(sortField, isAscending, viewMode) {
+        prefs.edit()
+            .putString("sort_field", sortField.name)
+            .putBoolean("is_ascending", isAscending)
+            .putString("view_mode", viewMode.name)
+            .apply()
+    }
     var selectedFile by remember { mutableStateOf<FileItem?>(null) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
     var previewVideoUrl by remember { mutableStateOf<String?>(null) }

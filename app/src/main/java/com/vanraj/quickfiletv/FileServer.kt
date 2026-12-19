@@ -1,11 +1,11 @@
 package com.vanraj.quickfiletv
 
 import android.os.Environment
-import android.os.Handler
-import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -14,27 +14,69 @@ import java.util.concurrent.Executors
 
 object ServerHolder {
     private var server: FileServer? = null
-    @Volatile var lastError: String? = null
+    private var udpResponder: UdpDiscoveryResponder? = null
     @Volatile var isRunning: Boolean = false
 
     @Synchronized
-    fun start(port: Int = 8080, onDisconnect: (() -> Unit)? = null) {
+    fun start(port: Int = 8080) {
         if (server != null && isRunning) return
-        lastError = null
-        val s = FileServer(port, onDisconnect)
+        val s = FileServer(port)
         server = s
         s.start()
+
+        val udp = UdpDiscoveryResponder(8082, port)
+        udpResponder = udp
+        udp.start()
     }
 
     @Synchronized
     fun stop() {
         server?.stop()
         server = null
+        udpResponder?.stop()
+        udpResponder = null
         isRunning = false
     }
 }
 
-class FileServer(private val port: Int = 8080, private val onDisconnect: (() -> Unit)? = null) {
+class UdpDiscoveryResponder(private val udpPort: Int = 8082, private val httpPort: Int = 8080) {
+    private var socket: DatagramSocket? = null
+    @Volatile private var running = false
+    private val executor = Executors.newSingleThreadExecutor()
+
+    fun start() {
+        if (running) return
+        running = true
+        executor.execute {
+            try {
+                socket = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(udpPort))
+                }
+                val buf = ByteArray(128)
+                while (running) {
+                    val packet = DatagramPacket(buf, buf.size)
+                    socket?.receive(packet) ?: break
+                    val msg = String(packet.data, 0, packet.length)
+                    if (msg.startsWith("QUICKFILE_DISCOVER")) {
+                        val reply = "QUICKFILE_OK:$httpPort".toByteArray()
+                        val replyPacket = DatagramPacket(reply, reply.size, packet.address, packet.port)
+                        socket?.send(replyPacket)
+                    }
+                }
+            } catch (_: Exception) {
+                running = false
+            }
+        }
+    }
+
+    fun stop() {
+        running = false
+        try { socket?.close() } catch (_: Exception) {}
+    }
+}
+
+class FileServer(private val port: Int = 8080) {
     private var serverSocket: ServerSocket? = null
     @Volatile private var running = false
     private val executor = Executors.newCachedThreadPool()
@@ -50,15 +92,13 @@ class FileServer(private val port: Int = 8080, private val onDisconnect: (() -> 
                     bind(InetSocketAddress("0.0.0.0", port))
                 }
                 ServerHolder.isRunning = true
-                ServerHolder.lastError = null
                 while (running) {
                     val client = serverSocket?.accept() ?: break
                     executor.execute { handleClient(client) }
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 running = false
                 ServerHolder.isRunning = false
-                ServerHolder.lastError = e.message
             }
         }
     }
@@ -91,10 +131,6 @@ class FileServer(private val port: Int = 8080, private val onDisconnect: (() -> 
             when {
                 fullUrl.startsWith("/ping") -> {
                     sendText(out, "200 OK", "text/plain", "OK")
-                }
-                fullUrl.startsWith("/disconnect") -> {
-                    sendText(out, "200 OK", "text/plain", "BYE")
-                    onDisconnect?.invoke()
                 }
                 fullUrl.startsWith("/list") -> {
                     val relPath = extractQueryParam(fullUrl, "path")
@@ -215,68 +251,5 @@ class FileServer(private val port: Int = 8080, private val onDisconnect: (() -> 
             "apk" -> "application/vnd.android.package-archive"
             else -> "application/octet-stream"
         }
-    }
-}
-
-class TvPairServer(private val port: Int = 8081, private val onPhonePaired: (String, Int) -> Unit) {
-    private var serverSocket: ServerSocket? = null
-    @Volatile private var isRunning = false
-    private val executor = Executors.newSingleThreadExecutor()
-    private val mainHandler = Handler(Looper.getMainLooper())
-
-    fun start() {
-        if (isRunning) return
-        isRunning = true
-        executor.execute {
-            try {
-                serverSocket = ServerSocket().apply {
-                    reuseAddress = true
-                    bind(InetSocketAddress("0.0.0.0", port))
-                }
-                while (isRunning) {
-                    val client = serverSocket?.accept() ?: break
-                    try {
-                        client.soTimeout = 5000
-                        val reader = BufferedReader(InputStreamReader(client.getInputStream()))
-                        val line = reader.readLine() ?: ""
-                        // Drain remaining HTTP headers cleanly
-                        var hdr = reader.readLine()
-                        while (!hdr.isNullOrEmpty()) {
-                            hdr = reader.readLine()
-                        }
-
-                        val url = line.split(" ").getOrNull(1) ?: ""
-                        if (url.startsWith("/pair")) {
-                            val query = url.substringAfter("?", "")
-                            val params = query.split("&").associate {
-                                val kv = it.split("=", limit = 2)
-                                kv[0] to (kv.getOrNull(1) ?: "")
-                            }
-                            val remoteIp = client.inetAddress?.hostAddress?.removePrefix("::ffff:") ?: ""
-                            val phoneIp = if (remoteIp.isNotEmpty() && remoteIp != "127.0.0.1") remoteIp else (params["ip"] ?: "")
-                            val phonePort = params["port"]?.toIntOrNull() ?: 8080
-
-                            val resp = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK"
-                            client.getOutputStream().write(resp.toByteArray())
-                            client.getOutputStream().flush()
-
-                            if (phoneIp.isNotEmpty()) {
-                                mainHandler.post { onPhonePaired(phoneIp, phonePort) }
-                            }
-                        }
-                    } catch (_: Exception) {
-                    } finally {
-                        try { client.close() } catch (_: Exception) {}
-                    }
-                }
-            } catch (_: Exception) {
-                isRunning = false
-            }
-        }
-    }
-
-    fun stop() {
-        isRunning = false
-        try { serverSocket?.close() } catch (_: Exception) {}
     }
 }

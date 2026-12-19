@@ -58,45 +58,25 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
     val scope = rememberCoroutineScope()
 
     var phoneIp by remember { mutableStateOf<String?>(null) }
-    var phonePort by remember { mutableStateOf(8080) }
-    var tvIp by remember { mutableStateOf(NetworkUtils.getLocalIpAddress()) }
+    val phonePort = 8080
+    var searchCount by remember { mutableStateOf(0) }
+
+    // Auto-discover phone on Hotspot or Wi-Fi immediately on launch
     LaunchedEffect(phoneIp) {
         while (phoneIp == null) {
-            tvIp = NetworkUtils.getLocalIpAddress()
-            kotlinx.coroutines.delay(2000)
+            searchCount++
+            val found = withContext(Dispatchers.IO) {
+                NetworkUtils.discoverPhoneIp(context)
+            }
+            if (found != null) {
+                phoneIp = found
+            } else {
+                kotlinx.coroutines.delay(2000)
+            }
         }
-    }
-    val qrBitmap = remember(tvIp) { NetworkUtils.generateQrBitmap("quickfiletv://$tvIp:8081", 512) }
-
-    fun notifyPhoneDisconnect(ip: String?, port: Int) {
-        if (ip.isNullOrEmpty()) return
-        Thread {
-            try {
-                val conn = URL("http://$ip:$port/disconnect").openConnection() as HttpURLConnection
-                conn.connectTimeout = 2000
-                conn.responseCode
-            } catch (_: Exception) {}
-        }.start()
-    }
-
-    DisposableEffect(phoneIp, phonePort) {
-        onDispose {
-            notifyPhoneDisconnect(phoneIp, phonePort)
-        }
-    }
-
-    // Start TV Pair Server
-    DisposableEffect(Unit) {
-        val pairServer = TvPairServer(8081) { ip, port ->
-            phoneIp = ip
-            phonePort = port
-        }
-        pairServer.start()
-        onDispose { pairServer.stop() }
     }
 
     if (phoneIp == null) {
-        // QR Code Pairing Screen
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -110,59 +90,22 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
                     onClick = { scope.launch { AppUpdater.checkAndUpdate(context) } }
                 )
             }
-            Row(
-                modifier = Modifier.padding(32.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(40.dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(260.dp)
-                        .clip(RoundedCornerShape(20.dp))
-                        .background(Color.White)
-                        .padding(16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (qrBitmap != null) {
-                        Image(
-                            bitmap = qrBitmap.asImageBitmap(),
-                            contentDescription = "TV QR Code",
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(
-                        "QuickFileTV",
-                        color = Color(0xFF4DA3FF),
-                        fontSize = 34.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "ફોનની QuickFileTV એપથી આ QR કોડ સ્કેન કરો",
-                        color = Color.White,
-                        fontSize = 20.sp
-                    )
-                    Text(
-                        "બંને ડિવાઇસ એક જ Wi-Fi અથવા ફોનના Hotspot પર હોવા જોઈએ.",
-                        color = Color(0xFF9AA4B2),
-                        fontSize = 14.sp
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "TV IP: $tvIp:8081",
-                        color = Color(0xFF6CE5B1),
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    TvActionButton(
-                        text = "Phone Mode માં જાઓ",
-                        icon = Icons.Default.Smartphone,
-                        onClick = onSwitchToPhone
-                    )
-                }
+                CircularProgressIndicator(color = Color(0xFF4DA3FF), modifier = Modifier.size(52.dp))
+                Text(
+                    "ફોન સાથે ઓટો-કનેક્ટ થઈ રહ્યું છે...",
+                    color = Color.White,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "ફોનનું Hotspot અને QuickFile Phone એપ ચાલુ રાખો (પ્રયાસ #$searchCount)",
+                    color = Color(0xFF9AA4B2),
+                    fontSize = 15.sp
+                )
             }
         }
         return
@@ -336,7 +279,7 @@ fun TvFileManagerScreen(onSwitchToPhone: () -> Unit) {
 
                 TvIconButton(icon = Icons.Default.Refresh, desc = "Refresh") { loadFiles(currentPath) }
                 TvIconButton(icon = Icons.Default.SystemUpdate, desc = "Update") { scope.launch { AppUpdater.checkAndUpdate(context) } }
-                TvIconButton(icon = Icons.Default.QrCode, desc = "Disconnect") { notifyPhoneDisconnect(phoneIp, phonePort); phoneIp = null }
+                TvIconButton(icon = Icons.Default.WifiFind, desc = "Reconnect") { phoneIp = null }
             }
         }
 

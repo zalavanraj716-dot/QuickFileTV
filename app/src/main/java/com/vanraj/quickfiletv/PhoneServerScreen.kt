@@ -13,7 +13,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -28,15 +27,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.net.HttpURLConnection
-import java.net.URL
 
 @Composable
 fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
@@ -53,7 +44,6 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
     }
 
     var hasStoragePerm by remember { mutableStateOf(checkStoragePerm()) }
-    var statusText by remember { mutableStateOf("સર્વર તૈયાર છે. TV નો QR કોડ સ્કેન કરો.") }
     var phoneIp by remember { mutableStateOf(NetworkUtils.getLocalIpAddress()) }
 
     fun ensureServerStarted() {
@@ -64,15 +54,12 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
         } catch (_: Exception) {}
     }
 
-    // Re-check permissions & start server automatically whenever user returns to app
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 phoneIp = NetworkUtils.getLocalIpAddress()
                 hasStoragePerm = checkStoragePerm()
-                if (hasStoragePerm) {
-                    ensureServerStarted()
-                }
+                if (hasStoragePerm) ensureServerStarted()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -86,7 +73,6 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
         if (hasStoragePerm) ensureServerStarted()
     }
 
-    // Auto-request all permissions on app launch
     LaunchedEffect(Unit) {
         val permsToAsk = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -96,9 +82,7 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
             permsToAsk.add(Manifest.permission.READ_EXTERNAL_STORAGE)
             permsToAsk.add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
         }
-        if (permsToAsk.isNotEmpty()) {
-            multiPermLauncher.launch(permsToAsk.toTypedArray())
-        }
+        if (permsToAsk.isNotEmpty()) multiPermLauncher.launch(permsToAsk.toTypedArray())
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !Environment.isExternalStorageManager()) {
             Toast.makeText(context, "ફાઈલો બતાવવા માટે 'All files access' ચાલુ કરો", Toast.LENGTH_LONG).show()
@@ -111,65 +95,6 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
         } else {
             ensureServerStarted()
         }
-    }
-
-    fun startHighLevelScanner() {
-        hasStoragePerm = checkStoragePerm()
-        if (!hasStoragePerm) {
-            Toast.makeText(context, "પહેલા All Files Access પરમિશન આપો", Toast.LENGTH_LONG).show()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val intent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                    data = Uri.parse("package:${context.packageName}")
-                }
-                context.startActivity(intent)
-            }
-            return
-        }
-
-        ensureServerStarted()
-
-        val options = GmsBarcodeScannerOptions.Builder()
-            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-            .enableAutoZoom()
-            .build()
-
-        val scanner = GmsBarcodeScanning.getClient(context, options)
-        scanner.startScan()
-            .addOnSuccessListener { barcode ->
-                val content = barcode.rawValue ?: return@addOnSuccessListener
-                if (content.startsWith("quickfiletv://")) {
-                    val tvHost = content.removePrefix("quickfiletv://")
-                    statusText = "TV ($tvHost) સાથે કનેક્ટ થઈ રહ્યું છે..."
-                    scope.launch {
-                        ensureServerStarted()
-                        delay(400)
-                        val myIp = NetworkUtils.getLocalIpAddress()
-                        phoneIp = myIp
-                        val pairErr = withContext(Dispatchers.IO) {
-                            try {
-                                val url = URL("http://$tvHost/pair?ip=$myIp&port=8080")
-                                val conn = url.openConnection() as HttpURLConnection
-                                conn.connectTimeout = 5000
-                                conn.readTimeout = 5000
-                                val code = conn.responseCode
-                                if (code == 200) null else "HTTP $code"
-                            } catch (e: Exception) {
-                                e.message ?: "Error"
-                            }
-                        }
-                        statusText = if (pairErr == null) {
-                            "✅ TV સાથે કનેક્ટ થઈ ગયું! હવે TV પર ફાઈલો જુઓ."
-                        } else {
-                            "❌ કનેક્ટ ના થયું ($tvHost): $pairErr"
-                        }
-                    }
-                } else {
-                    Toast.makeText(context, "આ QuickFile TV નો QR કોડ નથી", Toast.LENGTH_SHORT).show()
-                }
-            }
-            .addOnFailureListener { e ->
-                Toast.makeText(context, "સ્કેનર એરર: ${e.message}", Toast.LENGTH_LONG).show()
-            }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0E1117))) {
@@ -189,7 +114,7 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
         ) {
             Text("QuickFile Phone", color = Color(0xFF4DA3FF), fontSize = 32.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.height(8.dp))
-            Text("High-Speed File Server", color = Color(0xFF8B949E), fontSize = 15.sp)
+            Text("Auto-Connect File Server", color = Color(0xFF8B949E), fontSize = 15.sp)
 
             Spacer(Modifier.height(28.dp))
 
@@ -198,14 +123,19 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = Color(0xFF181D27))
             ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("ફોન IP: $phoneIp:8080", color = Color(0xFF6CE5B1), fontWeight = FontWeight.Medium)
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        if (hasStoragePerm) "પરમિશન: ✅ ચાલુ છે" else "પરમિશન: ❌ All Files Access બાકી",
+                        if (hasStoragePerm) "સર્વર: ✅ ચાલુ છે (ઓટો-કનેક્ટ)" else "સર્વર: ❌ પરમિશન બાકી",
                         color = if (hasStoragePerm) Color(0xFF6CE5B1) else Color(0xFFFF6B6B),
-                        fontSize = 13.sp
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                    Text(statusText, color = Color.White, fontSize = 15.sp)
+                    Text("IP: $phoneIp:8080", color = Color(0xFFB0BAC9), fontSize = 14.sp)
+                    Text(
+                        "હવે ફોનનું Hotspot ચાલુ રાખીને સીધી TV ની એપ ખોલો — કોઈ સ્કેન કરવાની જરૂર નથી.",
+                        color = Color.White,
+                        fontSize = 14.sp
+                    )
                 }
             }
 
@@ -227,18 +157,6 @@ fun PhoneServerScreen(onSwitchToTv: () -> Unit) {
                 ) {
                     Text("All Files Access પરમિશન આપો")
                 }
-                Spacer(Modifier.height(12.dp))
-            }
-
-            Button(
-                onClick = { startHighLevelScanner() },
-                modifier = Modifier.fillMaxWidth().height(58.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1A73E8))
-            ) {
-                Icon(Icons.Default.QrCodeScanner, contentDescription = null)
-                Spacer(Modifier.width(10.dp))
-                Text("TV નો QR કોડ સ્કેન કરો", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
         }
     }

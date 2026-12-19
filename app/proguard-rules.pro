@@ -1,5 +1,1 @@
--keep class com.vanraj.quickfiletv.PortraitCaptureActivity { *; }
--keep class com.journeyapps.barcodescanner.** { *; }
--keep class com.google.zxing.** { *; }
--dontwarn com.google.zxing.**
--dontwarn com.journeyapps.barcodescanner.**
+# Keep rules

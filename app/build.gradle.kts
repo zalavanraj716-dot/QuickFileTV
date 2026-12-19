@@ -11,8 +11,8 @@ android {
         applicationId = "com.vanraj.quickfiletv"
         minSdk = 24
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.0.9"
+        versionCode = 11
+        versionName = "1.1.0"
     }
 
     flavorDimensions += "device"
@@ -64,7 +64,5 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
-    implementation("com.google.zxing:core:3.5.3")
     implementation("io.coil-kt:coil-compose:2.6.0")
 }

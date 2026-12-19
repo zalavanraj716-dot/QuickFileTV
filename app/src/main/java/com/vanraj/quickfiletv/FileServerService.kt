@@ -29,10 +29,7 @@ class FileServerService : Service() {
                 startForeground(NOTIF_ID, notif)
             }
         } catch (_: Exception) {}
-
-        ServerHolder.start(8080) {
-            stopSelf()
-        }
+        ServerHolder.start(8080)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -41,12 +38,8 @@ class FileServerService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        ServerHolder.start(8080) { stopSelf() }
+        ServerHolder.start(8080)
         return START_STICKY
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -77,7 +70,7 @@ class FileServerService : Service() {
         }
         return builder
             .setContentTitle("QuickFile સર્વર ચાલુ છે")
-            .setContentText("TV માંથી બહાર નીકળતા ઓટોમેટિક બંધ થશે")
+            .setContentText("TV માં QuickFile ખોલતા જ ફાઈલો દેખાશે")
             .setSmallIcon(android.R.drawable.stat_sys_upload_done)
             .setOngoing(true)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "બંધ કરો", stopPi)
